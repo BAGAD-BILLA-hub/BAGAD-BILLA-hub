@@ -1,0 +1,53 @@
+name: Update profile dashboard
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 1 * * *'
+  push:
+    paths:
+      - '.github/workflows/profile.yml'
+permissions:
+  contents: write
+concurrency:
+  group: profile-dashboard
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate contribution snake
+        uses: Platane/snk/svg-only@v3
+        with:
+          github_user_name: ${{ github.repository_owner }}
+          outputs: assets/snake.svg?color_snake=%2343d9ee&color_dots=%23191a2b,%2330234c,%234c347b,%237650bc,%23a78bfa
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Generate public stats
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROFILE_USER: ${{ github.repository_owner }}
+        shell: bash
+        run: |
+          gh api graphql -f query='query($login:String!){user(login:$login){repositories(first:100,privacy:PUBLIC,ownerAffiliations:OWNER){totalCount nodes{stargazerCount} pageInfo{hasNextPage endCursor}} contributionsCollection{totalCommitContributions}}}' -f login="$PROFILE_USER" > /tmp/profile.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          u=json.load(open('/tmp/profile.json'))['data']['user']
+          repos=u['repositories']; stars=sum(r['stargazerCount'] for r in repos['nodes'])
+          values=[('Public repositories',str(repos['totalCount'])),('Commits / past year',str(u['contributionsCollection']['totalCommitContributions'])),('Stars'+(' (first 100 repos)' if repos['pageInfo']['hasNextPage'] else ''),str(stars))]
+          s=['<svg xmlns="http://www.w3.org/2000/svg" width="840" height="143" viewBox="0 0 840 143"><rect x="1" y="1" width="838" height="141" rx="14" fill="#080910" stroke="#29253e"/><text x="25" y="30" font-family="monospace" font-size="14" fill="#b8a0ff">03 / DEVELOPMENT TELEMETRY</text>']
+          for i,(label,value) in enumerate(values):
+              x=25+i*266
+              s.append(f'<rect x="{x}" y="45" width="258" height="77" rx="9" fill="#11121e" stroke="#29253e"/><g font-family="monospace" text-anchor="middle"><text x="{x+129}" y="79" font-size="26" font-weight="bold" fill="#a78bfa">{value}</text><text x="{x+129}" y="104" font-size="13" fill="#a0a0b8">{label}</text></g>')
+          Path('assets/telemetry.svg').write_text(''.join(s)+'</svg>')
+          PY
+      - name: Save refreshed dashboard
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add assets/snake.svg assets/telemetry.svg
+          if ! git diff --cached --quiet; then
+            git commit -m 'Refresh profile dashboard'
+            git push
+          fi
